@@ -52,6 +52,12 @@ class StudentAgent(Agent):
                player, opponent - your player number (1 or 2) and the other one.
         Agent.step in agents/agent.py explains each argument and the time limit.
         """
+        # ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
+        # helpers.get_valid_moves / check_winner already respect them; your own
+        # move generator and evaluation function must too.
+        # 下面的 TODO 是原模板对后续搜索实现的提醒。
+        # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
+
         # 预留 0.2 秒给检查开销和返回走法。
         deadline = time.perf_counter() + constants.STEP_TIME_LIMIT - 0.2
         moves = get_valid_moves(board, reserves, player)
