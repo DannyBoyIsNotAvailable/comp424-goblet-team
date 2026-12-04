@@ -152,6 +152,38 @@ class StudentAgent(Agent):
                 return mover
         return 0
 
+    def _has_move(self, bb, res, player):
+        """True if `player` has at least one legal move (bit tests only, no move list)."""
+        s1, m1, l1, s2, m2, l2 = bb
+        L = l1 | l2
+        ML = m1 | m2 | L
+        free = FULL & ~self.obs
+        dest = (free & ~(s1 | s2 | ML), free & ~ML, free & ~L)
+        k = 0 if player == 1 else 3
+        for s in range(3):
+            if res[k + s] and dest[s]:
+                return True
+        if self.allow_moves:
+            # A top piece of size s never sits on a cell of dest[s] (its top is not smaller),
+            # so any own top piece plus any destination cell is a legal move.
+            own = (bb[k] & ~ML, bb[k + 1] & ~L, bb[k + 2])
+            for s in range(3):
+                if own[s] and dest[s]:
+                    return True
+        return False
+
+    def _no_moves(self, bb, res, player, depth, alpha, beta, dist, h):
+        """Value for `player` to move with no legal move, following the referee."""
+        if self.allow_moves:
+            return -(WIN - dist)              # moves allowed: no legal move = loss
+        # Placement-only mode: both stuck = draw; only this player stuck = pass.
+        if not self._has_move(bb, res, 3 - player):
+            return 0
+        if self.ply0 + dist + 1 >= constants.MAX_PLIES:
+            return 0
+        return -self._negamax(bb, res, 3 - player, depth - 1, -beta, -alpha, dist + 1,
+                              h ^ self.zside)
+
     def _evaluate(self, bb, res, player):
         """Score for `player`, who is to move."""
         t1, t2 = _tops(bb)
@@ -277,10 +309,19 @@ class StudentAgent(Agent):
         if self.nodes & 511 == 0 and time.perf_counter() > self.deadline:
             raise _Timeout
         if depth <= 0:
+            # A leaf can still be terminal: the side to move may have no legal move. With moves
+            # allowed this cannot happen (each side's large pieces, in reserve or on top on the
+            # board, always have a cell without a large to go to: at most 6 larges, 15 cells),
+            # so the check is skipped there to keep leaves fast.
+            if not self.allow_moves and not self._has_move(bb, res, player):
+                return self._no_moves(bb, res, player, depth, alpha, beta, dist, h)
             return self._evaluate(bb, res, player)
 
         alpha0 = alpha
-        entry = self.tt.get(h)
+        # The result depends on how many plies remain before the 100-ply draw, so that is part
+        # of the key (same position at ply 93 and ply 97 can have different values).
+        tt_key = (h, constants.MAX_PLIES - (self.ply0 + dist))
+        entry = self.tt.get(tt_key)
         tt_move = None
         if entry is not None:
             e_depth, e_val, e_flag, tt_move = entry
@@ -296,7 +337,7 @@ class StudentAgent(Agent):
 
         moves = self._gen(bb, res, player)
         if not moves:
-            return -(WIN - dist)
+            return self._no_moves(bb, res, player, depth, alpha, beta, dist, h)
 
         # Move ordering: TT move, killers, then history score.
         hist = self.history
@@ -332,7 +373,7 @@ class StudentAgent(Agent):
             flag = LOWER
         # Mate scores depend on distance; only store non-mate values as-is.
         if abs(best) < WIN - 1000:
-            self.tt[h] = (depth, best, flag, best_mv)
+            self.tt[tt_key] = (depth, best, flag, best_mv)
         else:
-            self.tt[h] = (0, best, flag, best_mv)
+            self.tt[tt_key] = (0, best, flag, best_mv)
         return best
